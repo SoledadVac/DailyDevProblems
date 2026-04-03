@@ -1,108 +1,132 @@
 ---
 name: spring-boot-crud-patterns
-description: Provide repeatable CRUD workflows for Spring Boot 3 services with MyBatis-Plus and feature-focused architecture; apply when modeling aggregates, repositories, controllers, and DTOs for REST APIs.
+description: "Generate entity classes, mapper interfaces, service layers, REST controllers, and DTO mappings for Spring Boot 3 services with MyBatis-Plus and feature-focused architecture; apply when scaffolding CRUD endpoints, modeling aggregates, or building persistence layers for REST APIs."
 allowed-tools: Read, Write, Bash
-category: backend
-tags: [Spring Boot 3.x,, java, ddd, rest-api, crud, MyBatis-Plus, feature-architecture]
-version: 1.1.0
 ---
 
 # Spring Boot CRUD Patterns
 
-## Overview
-
-Deliver feature-aligned CRUD services that separate domain, application, presentation, and infrastructure layers while preserving Spring Boot 3.5+ conventions. This skill distills the essential workflow and defers detailed code listings to reference files for progressive disclosure.
+Deliver feature-aligned CRUD services that separate domain, application, presentation, and infrastructure layers while preserving Spring Boot 3.5+ conventions. Use when implementing database-backed REST endpoints with MyBatis-Plus.
 
 ## When to Use
 
 - Implement REST endpoints for create/read/update/delete workflows backed by MyBatis-Plus.
-- Refine feature packages following DDD-inspired architecture with aggregates, repositories, and application services.
-- Introduce DTO records, request validation, and controller mappings for external clients.
-- Diagnose CRUD regressions, repository contracts, or transaction boundaries in existing Spring Boot services.
-- Trigger phrases: **"implement Spring CRUD controller"**, **"refine feature-based repository"**, **"map DTOs for MyBatis-Plus aggregate"**, **"add pagination to REST list endpoint"**.
+- Scaffold feature packages following DDD-inspired architecture with aggregates and repositories.
+- Introduce DTO records, request validation, and controller mappings.
+- Diagnose CRUD regressions, repository contracts, or transaction boundaries.
 
 ## Prerequisites
 
-- Java 17+ project using Spring Boot 3.5.x (or later) with `spring-boot-starter-web` and `spring-boot-starter-data-jpa`.
+- Java 17+ project with Spring Boot 3.5.x, `spring-boot-starter-web`, and `mybatis-plus-boot-starter`.
 - Constructor injection enabled (Lombok `@RequiredArgsConstructor` or explicit constructors).
 - Access to a relational database (Testcontainers recommended for integration tests).
-- Familiarity with validation (`jakarta.validation`) and error handling (`ResponseStatusException`).
 
 ## Quickstart Workflow
 
-1. **Establish Feature Structure**  
-   Create `feature/<name>/` directories for `domain`, `application`, `presentation`, and `infrastructure`.
-2. **Model the Aggregate**  
-   Define domain entities and value objects without Spring dependencies; capture invariants in methods such as `create` and `update`.
-3. **Expose Domain Ports**  
-   Declare repository interfaces in `domain/repository` describing persistence contracts.
-4. **Provide Infrastructure Adapter**  
-   Implement Spring Data adapters in `infrastructure/persistence` that map domain models to JPA entities and delegate to `JpaRepository`.
-5. **Implement Application Services**  
-   Create transactional use cases under `application/service` that orchestrate aggregates, repositories, and mapping logic.
-6. **Publish REST Controllers**  
-   Map DTO records under `presentation/rest`, expose endpoints with proper status codes, and wire validation annotations.
-7. **Validate with Tests**  
-   Run unit tests for domain logic and repository/service tests with Testcontainers for persistence verification.
+1. **Establish Feature Structure** — Create `feature/<name>/` directories for `domain`, `application`, `presentation`, and `infrastructure`.
+2. **Model the Aggregate** — Define domain entities with factory methods; capture invariants in domain methods.
+   ```java
+   public class Product {
+       private String id;
+       private String name;
+       private BigDecimal price;
 
-Consult `references/examples-product-feature.md` for complete code listings that align with each step.
+       public static Product create(String name, BigDecimal price) {
+           if (price.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException("Price must be positive");
+           Product p = new Product();
+           p.id = UUID.randomUUID().toString();
+           p.name = name;
+           p.price = price;
+           return p;
+       }
+   }
+   ```
+   Checkpoint: compile with `mvn compile` to verify domain model.
+3. **Expose Domain Ports** — Declare repository interfaces in `domain/repository`.
+   ```java
+   public interface ProductRepository {
+       Product save(Product product);
+       Optional<Product> findById(String id);
+       Page<Product> findAll(int page, int size);
+   }
+   ```
+4. **Provide Infrastructure Adapter** — Implement adapters in `infrastructure/persistence` that map domain models to MyBatis-Plus entities.
+   ```java
+   @Repository
+   @RequiredArgsConstructor
+   public class ProductRepositoryImpl implements ProductRepository {
+       private final ProductMapper mapper;
+
+       @Override
+       public Product save(Product product) {
+           ProductEntity entity = toEntity(product);
+           mapper.insert(entity);
+           return toDomain(entity);
+       }
+   }
+   ```
+   Checkpoint: run `mvn test -pl feature-module` to verify adapter wiring.
+5. **Implement Application Services** — Create transactional use cases under `application/service`.
+   ```java
+   @Service
+   @RequiredArgsConstructor
+   public class ProductService {
+       private final ProductRepository productRepository;
+
+       @Transactional
+       public ProductResponse create(CreateProductRequest request) {
+           Product product = Product.create(request.name(), request.price());
+           return ProductResponse.from(productRepository.save(product));
+       }
+   }
+   ```
+6. **Publish REST Controllers** — Map DTO records under `presentation/rest` with proper status codes.
+   ```java
+   @RestController
+   @RequestMapping("/api/products")
+   @RequiredArgsConstructor
+   public class ProductController {
+       private final ProductService productService;
+
+       @PostMapping
+       public ResponseEntity<ProductResponse> create(@Valid @RequestBody CreateProductRequest request) {
+           return ResponseEntity.status(HttpStatus.CREATED).body(productService.create(request));
+       }
+
+       @GetMapping("/{id}")
+       public ResponseEntity<ProductResponse> findById(@PathVariable String id) {
+           return ResponseEntity.ok(productService.findById(id));
+       }
+   }
+   ```
+7. **Validate with Tests** — Run unit tests for domain logic and integration tests with Testcontainers.
+   ```bash
+   mvn test    # Unit tests for domain logic
+   mvn verify  # Integration tests with Testcontainers
+   ```
 
 ## Implementation Patterns
 
 ### Domain Layer
-
 - Define immutable aggregates with factory methods (`Product.create`) to centralize invariants.
-- Use value objects (`Money`, `Stock`) to enforce type safety and encapsulate validation.
-- Keep domain objects framework-free; avoid `@Entity` annotations in the domain package when using adapters.
-
-### Application Layer
-
-- Wrap use cases in `@Service` classes using constructor injection and `@Transactional`.
-- Map requests to domain operations and persist through domain repositories.
-- Return response DTOs or records produced by dedicated mappers to decouple domain from transport.
-
-### Infrastructure Layer
-
-- Implement adapters that translate between domain aggregates and JPA entities; prefer MapStruct or manual mappers for clarity.
-- Configure repositories with Spring Data interfaces (e.g., `JpaRepository<ProductEntity, String>`) and custom queries for pagination or batch updates.
-- Externalize persistence properties (naming strategies, DDL mode) via `application.yml`; see `references/spring-official-docs.md`.
+- Use value objects (`Money`, `Stock`) for type safety.
+- Keep domain objects framework-free; avoid persistence annotations in the domain package.
 
 ### Presentation Layer
+- Return `ResponseEntity` with codes: `201 Created` on POST, `200 OK` on GET/PUT, `204 No Content` on DELETE.
+- Apply `@Valid` on request DTOs and handle errors with `@ControllerAdvice`.
 
-- Structure controllers by feature (`ProductController`) and expose REST paths (`/api/products`).
-- Return `ResponseEntity` with appropriate codes: `201 Created` on POST, `200 OK` on GET/PUT/PATCH, `204 No Content` on DELETE.
-- Apply `@Valid` on request DTOs and handle errors with `@ControllerAdvice` or `ResponseStatusException`.
+## Constraints
 
-## Validation and Observability
-
-- Write unit tests that assert domain invariants and repository contracts; refer to `references/examples-product-feature.md` integration test snippets.
-- Use `@DataJpaTest` and Testcontainers to validate persistence mapping, pagination, and batch operations.
-- Surface health and metrics through Spring Boot Actuator; monitor CRUD throughput and error rates.
-- Log key actions at `info` for lifecycle events (create, update, delete) and use structured logging for audit trails.
-
-## Best Practices
-
-- Favor feature modules with clear boundaries; colocate domain, application, and presentation code per aggregate.
-- Keep DTOs immutable via Java records; convert domain types at the service boundary.
-- Guard write operations with transactions and optimistic locking where concurrency matters.
-- Normalize pagination defaults (page, size, sort) and document query parameters.
-- Capture links between commands and events where integration with messaging or auditing is required.
-
-## Constraints and Warnings
-
-- Avoid exposing JPA entities directly in controllers to prevent lazy-loading leaks and serialization issues.
-- Do not mix field injection with constructor injection; maintain immutability for easier testing.
-- Refrain from embedding business logic in controllers or repository adapters; keep it in domain/application layers.
-- Validate input aggressively to prevent constraint violations and produce consistent error payloads.
+- Never expose persistence entities directly in controllers; use DTO records at API boundaries.
+- Do not mix field and constructor injection; maintain immutability for testing.
+- Keep business logic in domain/application layers, not in controllers or repository adapters.
 - Ensure migrations (Liquibase/Flyway) mirror aggregate evolution before deploying schema changes.
 
 ## References
 
-- [HTTP method matrix, annotation catalog, DTO patterns.](references/crud-reference.md)
-- [Progressive examples from starter to advanced feature implementation.](references/examples-product-feature.md)
-- [Excerpts from official Spring guides and Spring Boot reference documentation.](references/spring-official-docs.md)
-- [Python generator to scaffold CRUD boilerplate from entity spec.](scripts/generate_crud_boilerplate.py) Usage: `python skills/spring-boot/spring-boot-crud-patterns/scripts/generate_crud_boilerplate.py --spec entity.json --package com.example.product --output ./generated`
-- Templates required: place .tpl files in `skills/spring-boot/spring-boot-crud-patterns/templates/` or pass `--templates-dir <path>`; no fallback to built-ins. See `templates/README.md`.
-- Usage guide: [references/generator-usage.md](references/generator-usage.md)
-- Example spec: `skills/spring-boot/spring-boot-crud-patterns/assets/specs/product.json`
-- Example with relationships: `skills/spring-boot/spring-boot-crud-patterns/assets/specs/product_with_rel.json`
+- [HTTP method matrix, annotation catalog, DTO patterns](references/crud-reference.md)
+- [Progressive examples from starter to advanced feature implementation](references/examples-product-feature.md)
+- [Spring Boot reference documentation excerpts](references/spring-official-docs.md)
+- [Python generator for CRUD scaffolding](scripts/generate_crud_boilerplate.py) — Usage: `python scripts/generate_crud_boilerplate.py --spec entity.json --package com.example.product --output ./generated`
+- [Generator usage guide](references/generator-usage.md)
